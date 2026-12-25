@@ -129,7 +129,8 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
 
   <section class="card pos" id="pos" hidden>
     <div class="posrow">
-      <div><div class="label">This phone's next row</div><div class="code" id="nextRow">—</div></div>
+      <div><div class="label">This phone's next row</div><div class="code" id="nextRow">—</div>
+        <div class="hint">Sheet: <b id="fileName">—</b></div></div>
     </div>
     <button id="jumpBtn">Jump to selected cell</button>
     <p class="hint">Click a cell in the sheet on your laptop, then tap Jump. Other phones keep their own rows.</p>
@@ -198,8 +199,10 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
   }
   function setConn(kind, text) { $("dot").className = "dot " + kind; $("connText").textContent = text; }
   function showStatus(r) {
-    setConn("ok", `${r.file || conn.n || "Sheet"} · ${r.sheet}`);
+    if (!r.v || r.v < 3) setConn("err", `${r.file || "Sheet"}: old script, update it`);
+    else setConn("ok", `${r.file || conn.n || "Sheet"} · ${r.sheet}`);
     $("pos").hidden = false;
+    $("fileName").textContent = r.file || conn.n || "—";
     $("nextRow").textContent = `Row ${r.nextRow}` + (r.sheet ? ` · ${r.sheet}` : "");
     if (r.selRow) {
       const same = r.selRow === r.nextRow && r.selSheet === r.sheet;
