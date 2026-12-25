@@ -80,6 +80,12 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
 .log .q { font-family: var(--font-mono); font-weight: 600; font-variant-numeric: tabular-nums; }
 .log .state { font-size: 12px; grid-column: 2 / span 2; color: var(--muted); }
 .log .state.err { color: var(--bad); }
+.posres { margin-top: 8px; padding: 10px 12px; border-radius: 10px; font-weight: 600; font-size: 15px; word-break: break-word; }
+.posres small { display: block; font-weight: 400; font-size: 13px; margin-top: 2px; opacity: .85; }
+.posres.yes { background: color-mix(in srgb, var(--good) 16%, var(--surface)); color: var(--good); border: 1px solid var(--good); }
+.posres.no { background: color-mix(in srgb, var(--bad) 16%, var(--surface)); color: var(--bad); border: 2px solid var(--bad); font-size: 18px; }
+.posres.wait { background: var(--bg); color: var(--muted); border: 1px solid var(--line); font-weight: 500; }
+.log .state.nopos { color: var(--bad); font-weight: 600; }
 .empty { padding: 18px; color: var(--muted); text-align: center; font-size: 14px; }
 .setup { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .setup h2 { margin: 0; font-size: 17px; }
@@ -139,6 +145,7 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
     <div>
       <div class="label" id="codeLabel">Barcode</div>
       <input class="codeinput" id="code" inputmode="numeric" autocomplete="off" placeholder="Scan or type">
+      <div class="posres" id="posRes" hidden></div>
     </div>
     <div>
       <div class="label">Quantity</div>
@@ -247,6 +254,10 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
         try {
           const r = await call({ action: "add", id: it.id, code: it.code, qty: it.qty });
           it.state = "sent"; it.row = r.row; it.sheet = r.sheet;
+          if (r.pos && r.pos.checked) {
+            it.inPos = !!r.pos.found;
+            if (!r.pos.found && it.quick) { posAlert(false); toast(`⚠ ${it.code} is NOT in POS`); }
+          }
           setConn("ok", `${conn.n || "Sheet"} · ${r.sheet}`);
           $("nextRow").textContent = `Row ${r.row + 1} · ${r.sheet}`;
         } catch (e) {
@@ -273,6 +284,8 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
       const q = document.createElement("div"); q.className = "q"; q.textContent = "× " + it.qty;
       const st = document.createElement("div"); st.className = "state" + (it.state === "failed" || it.state === "retry" ? " err" : "");
       st.textContent = { pending: "Sending…", retry: "Waiting for signal, will resend", failed: "Not sent — link expired", sent: "In sheet", undone: "Removed from sheet" }[it.state] || it.state;
+      if (it.inPos === false && it.state === "sent") { st.textContent += " · NOT in POS"; st.classList.add("nopos"); }
+      else if (it.inPos === true && it.state === "sent") st.textContent += " · in POS";
       row.append(rn, c, q, st); box.appendChild(row);
     }
   }
@@ -290,8 +303,38 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
     if (queue(codeEl.value, getQty())) {
       toast(`Sent ${codeEl.value.trim()} × ${getQty()}`);
       codeEl.value = ""; qtyEl.value = 1; $("codeLabel").textContent = "Barcode"; paused = false; lastAt = Date.now();
+      $("posRes").hidden = true;
     }
   }
+
+  // ---------- POS check ----------
+  let lookupSeq = 0;
+  async function checkPos(code) {
+    const box = $("posRes");
+    if (!conn || !code) { box.hidden = true; return; }
+    const seq = ++lookupSeq;
+    box.hidden = false; box.className = "posres wait"; box.textContent = "Checking POS…";
+    try {
+      const r = await call({ action: "lookup", code });
+      if (seq !== lookupSeq) return;              // a newer scan replaced this one
+      const p = r.pos || {};
+      if (!p.checked) { box.hidden = true; return; } // sheet has no POS tab
+      box.className = "posres " + (p.found ? "yes" : "no"); box.textContent = "";
+      const head = document.createElement("span"); head.textContent = p.found ? "✓ In POS" : "✗ NOT in POS";
+      box.appendChild(head);
+      if (p.found && p.info) { const s = document.createElement("small"); s.textContent = p.info; box.appendChild(s); }
+      if (!p.found) posAlert(false);
+    } catch { if (seq === lookupSeq) { box.className = "posres wait"; box.textContent = "Couldn't check POS right now"; } }
+  }
+  function posAlert(found) {
+    if (found) return;
+    try { audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      [0, 0.18].forEach(d => { const o = audio.createOscillator(), g = audio.createGain(); o.type = "square"; o.frequency.value = 330; g.gain.value = 0.1;
+        o.connect(g); g.connect(audio.destination); o.start(audio.currentTime + d); o.stop(audio.currentTime + d + 0.12); }); } catch {}
+    try { navigator.vibrate && navigator.vibrate([250, 100, 250]); } catch {}
+  }
+  let typeT;
+  codeEl.addEventListener("input", () => { clearTimeout(typeT); const v = codeEl.value.trim(); typeT = setTimeout(() => checkPos(v), 700); });
   $("sendBtn").onclick = sendCurrent;
   qtyEl.addEventListener("keydown", e => { if (e.key === "Enter") sendCurrent(); });
   codeEl.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); qtyEl.focus(); qtyEl.select(); } });
@@ -371,9 +414,10 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
     const now = Date.now();
     if (code === lastCode && now - lastAt < 1500) { lastAt = now; return; }
     lastCode = code; lastAt = now; beep();
-    if ($("quick").checked) { queue(code, 1); toast(`Sent ${code} × 1`); return; }
+    if ($("quick").checked) { if (queue(code, 1)) { log[0].quick = true; toast(`Sent ${code} × 1`); } return; }
     paused = true;                       // hold until this one is sent
     codeEl.value = code; qtyEl.value = 1; $("codeLabel").textContent = "Scanned — enter quantity";
+    checkPos(code);
     $("entry").scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
   codeEl.addEventListener("input", () => { paused = !!codeEl.value; });
