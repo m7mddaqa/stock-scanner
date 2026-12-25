@@ -85,6 +85,9 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
 .setup h2 { margin: 0; font-size: 17px; }
 .setup p, .setup ol { margin: 0; font-size: 14px; color: var(--muted); }
 .setup ol { padding-left: 20px; }
+.pos { gap: 8px; padding: 12px 14px; }
+.pos .code { font-size: 18px; }
+.hint { margin: 0; font-size: 12px; color: var(--muted); }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 14px; font-weight: 500; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: calc(100% - 32px); }
 .toast.on { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .flash, .toast { transition: none; } }
@@ -124,6 +127,14 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
     </div>
   </div>
 
+  <section class="card pos" id="pos" hidden>
+    <div class="posrow">
+      <div><div class="label">This phone's next row</div><div class="code" id="nextRow">—</div></div>
+    </div>
+    <button id="jumpBtn">Jump to selected cell</button>
+    <p class="hint">Click a cell in the sheet on your laptop, then tap Jump. Other phones keep their own rows.</p>
+  </section>
+
   <section class="card" id="entry">
     <div>
       <div class="label" id="codeLabel">Barcode</div>
@@ -162,6 +173,8 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
   // ---------- connection ----------
   let conn = ls.get("conn");               // {u: web app url, t: key, n: file name}
   let log = ls.get("log") || [];           // [{id, code, qty, row, sheet, state}] newest first
+  let device = ls.get("device");           // this phone's own "next row" on the sheet
+  if (!device) { device = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); ls.set("device", device); }
 
   function parseLink(text) {
     const m = String(text || "").match(/#c=([A-Za-z0-9_\-=]+)/);
@@ -178,19 +191,30 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
 
   async function call(body) {
     const res = await fetch(conn.u, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ ...body, token: conn.t }), redirect: "follow" });
+      body: JSON.stringify({ ...body, token: conn.t, device }), redirect: "follow" });
     const data = await res.json();
     if (!data.ok) { const e = new Error(data.error || "failed"); e.code = data.error; throw e; }
     return data;
   }
   function setConn(kind, text) { $("dot").className = "dot " + kind; $("connText").textContent = text; }
+  function showStatus(r) {
+    setConn("ok", `${r.file || conn.n || "Sheet"} · ${r.sheet}`);
+    $("pos").hidden = false;
+    $("nextRow").textContent = `Row ${r.nextRow}` + (r.sheet ? ` · ${r.sheet}` : "");
+    if (r.selRow) {
+      const same = r.selRow === r.nextRow && r.selSheet === r.sheet;
+      $("jumpBtn").textContent = `Jump to selected cell (row ${r.selRow}${r.selSheet && r.selSheet !== r.sheet ? " · " + r.selSheet : ""})`;
+      $("jumpBtn").disabled = same;
+    }
+  }
+  let quiet = true;
   async function ping() {
-    if (!conn) { $("setup").hidden = false; setConn("", "Not connected"); return; }
+    if (!conn) { $("setup").hidden = false; $("pos").hidden = true; setConn("", "Not connected"); return; }
     $("setup").hidden = true;
-    setConn("", "Connecting…");
+    if (!quiet) setConn("", "Connecting…");
     try {
       const r = await call({ action: "ping" });
-      setConn("ok", `${r.file} · ${r.sheet} · next row ${r.nextRow}`);
+      showStatus(r);
     } catch (e) {
       setConn("err", e.code === "bad_key" ? "Link expired — connect again" : "Can't reach the sheet");
       if (e.code === "bad_key") $("setup").hidden = false;
@@ -221,7 +245,8 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
         try {
           const r = await call({ action: "add", id: it.id, code: it.code, qty: it.qty });
           it.state = "sent"; it.row = r.row; it.sheet = r.sheet;
-          setConn("ok", `${conn.n || "Sheet"} · ${r.sheet} · next row ${r.row + 1}`);
+          setConn("ok", `${conn.n || "Sheet"} · ${r.sheet}`);
+          $("nextRow").textContent = `Row ${r.row + 1} · ${r.sheet}`;
         } catch (e) {
           it.state = e.code === "bad_key" ? "failed" : "retry";
           if (e.code === "bad_key") { setConn("err", "Link expired — connect again"); $("setup").hidden = false; }
@@ -372,7 +397,16 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
   $("torchBtn").onclick = async () => { if (!track) return; torchOn = !torchOn;
     try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); $("torchBtn").textContent = torchOn ? "Light off" : "Light"; } catch { torchOn = false; } };
 
-  renderLog(); ping(); flush();
+  $("jumpBtn").onclick = async () => {
+    $("jumpBtn").disabled = true;
+    try { const r = await call({ action: "jump" }); showStatus(r); toast(`Next scan goes to row ${r.nextRow}`); }
+    catch (e) { $("jumpBtn").disabled = false; toast("Couldn't reach the sheet"); }
+  };
+  // keep "selected cell" fresh while the page is open
+  setInterval(() => { if (conn && !document.hidden && !sending) ping(); }, 8000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && conn) ping(); });
+
+  quiet = false; renderLog(); ping(); quiet = true; flush();
 })();
 </script>
 </body>
