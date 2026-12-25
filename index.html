@@ -223,18 +223,21 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
       ? "Follows the cell you select on your laptop."
       : "Your laptop's Scanner panel is closed. Scans still go to this row and move down, but clicking cells won't change it until you reopen the panel.";
   }
-  let quiet = true;
+  let quiet = true, pinging = false;
   async function ping() {
     if (!conn) { $("setup").hidden = false; $("pos").hidden = true; setConn("", "Not connected"); return; }
     $("setup").hidden = true;
+    if (pinging) return;                 // one status check at a time; never pile them up
+    pinging = true;
     if (!quiet) setConn("", "Connecting…");
     try {
       const r = await call({ action: "ping" });
       showStatus(r);
     } catch (e) {
-      setConn("err", e.code === "bad_key" ? "Link expired — connect again" : "Can't reach the sheet");
+      setConn("err", e.code === "bad_key" ? "Link expired — connect again"
+        : e.code === "busy" ? "Sheet busy, retrying…" : "Can't reach the sheet");
       if (e.code === "bad_key") $("setup").hidden = false;
-    }
+    } finally { pinging = false; }
   }
 
   // ---------- sending ----------
