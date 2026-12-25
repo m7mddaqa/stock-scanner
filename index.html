@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#17202c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Stock Scan">
+<title>Stock Scanner</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: one phone column — camera window, the scanned barcode with quantity pad, then the sent log. */
+:root {
+  --bg: #eef0f3; --surface: #ffffff; --ink: #17202c; --muted: #5b6676; --line: #d6dbe2;
+  --accent: #f2b705; --accent-ink: #1b1600; --good: #1f8a4c; --bad: #c2362b; --cam: #0d1218;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #11161d; --surface: #1a212b; --ink: #e8ecf1; --muted: #98a3b3; --line: #2c3542;
+    --accent: #f5c22e; --good: #3fbf75; --bad: #ef6a5e; --cam: #05080b; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.45;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-top: calc(12px + env(safe-area-inset-top, 0px)); padding-bottom: calc(40px + env(safe-area-inset-bottom, 0px)); }
+[hidden] { display: none !important; }
+.wrap { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+h1 { font-size: 19px; margin: 0; }
+.conn { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; min-width: 0; text-align: end; }
+.conn span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.ok { background: var(--good); } .dot.err { background: var(--bad); }
+
+.cam { position: relative; background: var(--cam); border-radius: 14px; overflow: hidden; aspect-ratio: 4 / 3; width: 100%; max-height: 42vh; }
+.cam video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.guide { position: absolute; left: 10%; right: 10%; top: 28%; bottom: 28%; border: 2px solid var(--accent); border-radius: 8px; box-shadow: 0 0 0 999px rgba(0,0,0,.35); pointer-events: none; }
+.guide::after { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; background: #ff3b30; opacity: .8; }
+.idle { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: #c9d1db; text-align: center; padding: 20px; }
+.idle p { margin: 0; font-size: 13px; max-width: 34ch; }
+.flash { position: absolute; inset: 0; background: var(--good); opacity: 0; pointer-events: none; transition: opacity .25s; }
+.flash.on { opacity: .35; transition: none; }
+.camtools { position: absolute; top: 10px; right: 10px; display: flex; gap: 8px; }
+.camtools button { background: rgba(0,0,0,.55); color: #fff; border: 0; }
+
+button { font: inherit; cursor: pointer; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 10px 14px; font-weight: 600; touch-action: manipulation; }
+button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.ghost { background: transparent; }
+button.small { padding: 6px 10px; font-size: 13px; }
+button:disabled { opacity: .5; cursor: default; }
+input { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.code { font-family: var(--font-mono); font-weight: 600; font-size: 20px; word-break: break-all; }
+.codeinput { font-family: var(--font-mono); font-weight: 600; font-size: 20px; width: 100%; }
+.qtyrow { display: flex; gap: 8px; align-items: center; }
+.qtyrow button { width: 52px; height: 52px; padding: 0; font-size: 24px; flex: none; }
+.qtyrow input { flex: 1; text-align: center; font-family: var(--font-mono); font-size: 26px; font-weight: 600; height: 52px; }
+.chips { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.chips button { padding: 10px 0; font-family: var(--font-mono); }
+.send { font-size: 18px; padding: 14px; width: 100%; }
+.row2 { display: flex; gap: 8px; }
+.row2 > * { flex: 1; }
+.toggle { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
+.toggle input { width: 20px; height: 20px; accent-color: var(--accent); }
+
+.log { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.log .item { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--line); }
+.log .item:first-child { border-top: 0; }
+.log .rowno { font-family: var(--font-mono); font-size: 12px; color: var(--muted); min-width: 4.5ch; }
+.log .c { font-family: var(--font-mono); font-size: 15px; word-break: break-all; min-width: 0; }
+.log .q { font-family: var(--font-mono); font-weight: 600; font-variant-numeric: tabular-nums; }
+.log .state { font-size: 12px; grid-column: 2 / span 2; color: var(--muted); }
+.log .state.err { color: var(--bad); }
+.empty { padding: 18px; color: var(--muted); text-align: center; font-size: 14px; }
+.setup { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.setup h2 { margin: 0; font-size: 17px; }
+.setup p, .setup ol { margin: 0; font-size: 14px; color: var(--muted); }
+.setup ol { padding-left: 20px; }
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 14px; font-weight: 500; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: calc(100% - 32px); }
+.toast.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .flash, .toast { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Stock Scanner</h1>
+    <div class="conn"><span class="dot" id="dot"></span><span id="connText">Not connected</span></div>
+  </header>
+
+  <section class="setup" id="setup" hidden>
+    <h2>Connect to your Google Sheet</h2>
+    <ol>
+      <li>Open the sheet on a laptop.</li>
+      <li>Choose <b>📷 Scanner → Connect a phone</b>.</li>
+      <li>Scan the QR code with this phone's camera, or paste the link here.</li>
+    </ol>
+    <form class="row2" id="linkForm">
+      <input id="linkInput" placeholder="Paste the link from the sheet" autocomplete="off">
+      <button type="submit" style="flex:none">Connect</button>
+    </form>
+  </section>
+
+  <div class="cam">
+    <video id="video" playsinline muted hidden></video>
+    <div class="guide" id="guide" hidden></div>
+    <div class="flash" id="flash"></div>
+    <div class="camtools" id="camtools" hidden>
+      <button class="small" id="torchBtn" hidden>Light</button>
+      <button class="small" id="stopBtn">Stop</button>
+    </div>
+    <div class="idle" id="idle">
+      <button class="primary" id="startBtn">Start camera</button>
+      <p id="camMsg">Hold the barcode inside the yellow box.</p>
+    </div>
+  </div>
+
+  <section class="card" id="entry">
+    <div>
+      <div class="label" id="codeLabel">Barcode</div>
+      <input class="codeinput" id="code" inputmode="numeric" autocomplete="off" placeholder="Scan or type">
+    </div>
+    <div>
+      <div class="label">Quantity</div>
+      <div class="qtyrow">
+        <button id="minus" aria-label="Less">−</button>
+        <input id="qty" type="number" inputmode="decimal" value="1" aria-label="Quantity">
+        <button id="plus" aria-label="More">+</button>
+      </div>
+    </div>
+    <div class="chips" id="chips"></div>
+    <button class="primary send" id="sendBtn">Send to sheet</button>
+    <label class="toggle"><input type="checkbox" id="quick"> Quick mode: send quantity 1 as soon as it scans</label>
+  </section>
+
+  <div class="label">Sent from this phone</div>
+  <div class="log" id="log"><div class="empty">Nothing sent yet.</div></div>
+  <div class="row2">
+    <button class="ghost" id="undoBtn">Undo last row</button>
+    <button class="ghost" id="disconnectBtn">Disconnect</button>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const ls = {
+    get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+  };
+
+  // ---------- connection ----------
+  let conn = ls.get("conn");               // {u: web app url, t: key, n: file name}
+  let log = ls.get("log") || [];           // [{id, code, qty, row, sheet, state}] newest first
+
+  function parseLink(text) {
+    const m = String(text || "").match(/#c=([A-Za-z0-9_\-=]+)/);
+    if (!m) return null;
+    try {
+      const b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
+      const json = decodeURIComponent(escape(atob(b64)));
+      const c = JSON.parse(json);
+      return c && /^https:\/\/script\.google\.com\//.test(c.u) && c.t ? c : null;
+    } catch { return null; }
+  }
+  const fromHash = parseLink(location.hash);
+  if (fromHash) { conn = fromHash; ls.set("conn", conn); history.replaceState(null, "", location.pathname); }
+
+  async function call(body) {
+    const res = await fetch(conn.u, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ ...body, token: conn.t }), redirect: "follow" });
+    const data = await res.json();
+    if (!data.ok) { const e = new Error(data.error || "failed"); e.code = data.error; throw e; }
+    return data;
+  }
+  function setConn(kind, text) { $("dot").className = "dot " + kind; $("connText").textContent = text; }
+  async function ping() {
+    if (!conn) { $("setup").hidden = false; setConn("", "Not connected"); return; }
+    $("setup").hidden = true;
+    setConn("", "Connecting…");
+    try {
+      const r = await call({ action: "ping" });
+      setConn("ok", `${r.file} · ${r.sheet} · next row ${r.nextRow}`);
+    } catch (e) {
+      setConn("err", e.code === "bad_key" ? "Link expired — connect again" : "Can't reach the sheet");
+      if (e.code === "bad_key") $("setup").hidden = false;
+    }
+  }
+
+  // ---------- sending ----------
+  let sending = false;
+  function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  function queue(code, qty) {
+    code = String(code || "").trim().replace(/\s+/g, "").slice(0, 64);
+    if (!code) { toast("Scan or type a barcode first"); return false; }
+    if (!isFinite(qty)) { toast("Enter a quantity"); return false; }
+    if (!conn) { toast("Connect to a sheet first"); $("setup").hidden = false; return false; }
+    log.unshift({ id: newId(), code, qty, state: "pending" });
+    log = log.slice(0, 200);
+    saveLog(); renderLog(); flush();
+    return true;
+  }
+  async function flush() {
+    if (sending) return;
+    sending = true;
+    try {
+      // oldest pending first, so rows land in scan order
+      for (let i = log.length - 1; i >= 0; i--) {
+        const it = log[i];
+        if (it.state !== "pending" && it.state !== "retry") continue;
+        try {
+          const r = await call({ action: "add", id: it.id, code: it.code, qty: it.qty });
+          it.state = "sent"; it.row = r.row; it.sheet = r.sheet;
+          setConn("ok", `${conn.n || "Sheet"} · ${r.sheet} · next row ${r.row + 1}`);
+        } catch (e) {
+          it.state = e.code === "bad_key" ? "failed" : "retry";
+          if (e.code === "bad_key") { setConn("err", "Link expired — connect again"); $("setup").hidden = false; }
+          else setConn("err", "Offline — will resend");
+          saveLog(); renderLog();
+          if (it.state === "retry") { setTimeout(() => { sending = false; flush(); }, 4000); return; }
+        }
+        saveLog(); renderLog();
+      }
+    } finally { sending = false; }
+  }
+  window.addEventListener("online", flush);
+
+  function saveLog() { ls.set("log", log); }
+  function renderLog() {
+    const box = $("log"); box.textContent = "";
+    if (!log.length) { const d = document.createElement("div"); d.className = "empty"; d.textContent = "Nothing sent yet."; box.appendChild(d); return; }
+    for (const it of log.slice(0, 60)) {
+      const row = document.createElement("div"); row.className = "item";
+      const rn = document.createElement("div"); rn.className = "rowno"; rn.textContent = it.row ? "Row " + it.row : "—";
+      const c = document.createElement("div"); c.className = "c"; c.textContent = it.code;
+      const q = document.createElement("div"); q.className = "q"; q.textContent = "× " + it.qty;
+      const st = document.createElement("div"); st.className = "state" + (it.state === "failed" || it.state === "retry" ? " err" : "");
+      st.textContent = { pending: "Sending…", retry: "Waiting for signal, will resend", failed: "Not sent — link expired", sent: "In sheet", undone: "Removed from sheet" }[it.state] || it.state;
+      row.append(rn, c, q, st); box.appendChild(row);
+    }
+  }
+
+  // ---------- entry ----------
+  const qtyEl = $("qty"), codeEl = $("code");
+  const getQty = () => { const v = parseFloat(qtyEl.value); return isFinite(v) ? v : NaN; };
+  [1, 2, 3, 5, 6, 10, 12, 24].forEach(n => {
+    const b = document.createElement("button"); b.textContent = n; b.onclick = () => { qtyEl.value = n; };
+    $("chips").appendChild(b);
+  });
+  $("minus").onclick = () => { qtyEl.value = Math.max(0, (getQty() || 0) - 1); };
+  $("plus").onclick = () => { qtyEl.value = (getQty() || 0) + 1; };
+  function sendCurrent() {
+    if (queue(codeEl.value, getQty())) {
+      toast(`Sent ${codeEl.value.trim()} × ${getQty()}`);
+      codeEl.value = ""; qtyEl.value = 1; $("codeLabel").textContent = "Barcode"; paused = false; lastAt = Date.now();
+    }
+  }
+  $("sendBtn").onclick = sendCurrent;
+  qtyEl.addEventListener("keydown", e => { if (e.key === "Enter") sendCurrent(); });
+  codeEl.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); qtyEl.focus(); qtyEl.select(); } });
+  $("quick").checked = !!ls.get("quick");
+  $("quick").onchange = () => ls.set("quick", $("quick").checked);
+
+  $("undoBtn").onclick = async () => {
+    const it = log.find(x => x.state === "sent");
+    if (!it) { toast("Nothing to undo"); return; }
+    try { await call({ action: "undo", row: it.row, sheet: it.sheet, code: it.code });
+      it.state = "undone"; saveLog(); renderLog(); toast(`Cleared row ${it.row}`); }
+    catch (e) { toast(e.code === "changed" ? `Row ${it.row} was edited in the sheet — left it alone` : "Couldn't reach the sheet"); }
+  };
+  $("disconnectBtn").onclick = () => { conn = null; ls.set("conn", null); ping(); };
+  $("linkForm").addEventListener("submit", e => {
+    e.preventDefault();
+    const c = parseLink($("linkInput").value);
+    if (!c) { toast("That isn't a scanner link from the sheet"); return; }
+    conn = c; ls.set("conn", conn); $("linkInput").value = ""; ping();
+  });
+
+  let toastT; function toast(m) { const el = $("toast"); el.textContent = m; el.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("on"), 1900); }
+
+  // ---------- feedback ----------
+  let audio;
+  function beep() {
+    try { audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      const o = audio.createOscillator(), g = audio.createGain(); o.frequency.value = 1760; g.gain.value = 0.12;
+      o.connect(g); g.connect(audio.destination); o.start(); o.stop(audio.currentTime + 0.08); } catch {}
+    try { navigator.vibrate && navigator.vibrate(40); } catch {}
+    const f = $("flash"); f.classList.add("on"); setTimeout(() => f.classList.remove("on"), 60);
+  }
+
+  // ---------- camera + decoding ----------
+  const video = $("video");
+  let stream = null, track = null, loopT = null, detector = null, zx = null, canvas = null, ctx = null;
+  let lastCode = "", lastAt = 0, paused = false, wakeLock = null, torchOn = false;
+  const NATIVE = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "code_93", "itf", "codabar", "qr_code", "data_matrix"];
+  const loadScript = src => new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+
+  async function setupDecoder() {
+    if (detector || zx) return;
+    if ("BarcodeDetector" in window) {
+      try { const sup = await BarcodeDetector.getSupportedFormats(); const f = NATIVE.filter(x => sup.includes(x));
+        if (f.length) { detector = new BarcodeDetector({ formats: f }); return; } } catch {}
+    }
+    if (!window.ZXing) await loadScript("https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js");
+    const Z = window.ZXing, hints = new Map();
+    hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.UPC_E,
+      Z.BarcodeFormat.CODE_128, Z.BarcodeFormat.CODE_39, Z.BarcodeFormat.ITF, Z.BarcodeFormat.QR_CODE]);
+    hints.set(Z.DecodeHintType.TRY_HARDER, true);
+    zx = new Z.MultiFormatReader(); zx.setHints(hints);
+    canvas = document.createElement("canvas"); ctx = canvas.getContext("2d", { willReadFrequently: true });
+  }
+  async function detectOnce() {
+    if (!video.videoWidth) return null;
+    if (detector) { const r = await detector.detect(video); return r && r.length ? r[0].rawValue : null; }
+    const vw = video.videoWidth, vh = video.videoHeight, sx = vw * .1, sw = vw * .8, sy = vh * .25, sh = vh * .5;
+    const k = Math.min(1, 900 / sw); canvas.width = Math.round(sw * k); canvas.height = Math.round(sh * k);
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    const Z = window.ZXing;
+    try { return zx.decodeWithState(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(canvas)))).getText(); }
+    catch { return null; } finally { try { zx.reset(); } catch {} }
+  }
+  async function tick() {
+    if (!stream) return;
+    if (!paused) { try { const t = await detectOnce(); if (t) onDetect(t.trim()); } catch {} }
+    loopT = setTimeout(tick, detector ? 90 : 140);
+  }
+  function onDetect(code) {
+    const now = Date.now();
+    if (code === lastCode && now - lastAt < 1500) { lastAt = now; return; }
+    lastCode = code; lastAt = now; beep();
+    if ($("quick").checked) { queue(code, 1); toast(`Sent ${code} × 1`); return; }
+    paused = true;                       // hold until this one is sent
+    codeEl.value = code; qtyEl.value = 1; $("codeLabel").textContent = "Scanned — enter quantity";
+    $("entry").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  codeEl.addEventListener("input", () => { paused = !!codeEl.value; });
+
+  async function start() {
+    $("startBtn").disabled = true; $("camMsg").textContent = "Opening camera…";
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }); }
+    catch (e) { stream = null; $("startBtn").disabled = false;
+      $("camMsg").textContent = e && e.name === "NotFoundError" ? "No camera found. You can type barcodes below."
+        : "Camera blocked. Allow camera access for this site in your browser settings, then try again."; return; }
+    try { await setupDecoder(); } catch { $("camMsg").textContent = "Couldn't load the barcode reader. Check your connection."; stop(); return; }
+    video.srcObject = stream; video.hidden = false; await video.play().catch(() => {});
+    track = stream.getVideoTracks()[0];
+    try { const caps = track.getCapabilities ? track.getCapabilities() : {}; $("torchBtn").hidden = !caps.torch;
+      if (caps.focusMode && caps.focusMode.includes("continuous")) track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {}); } catch {}
+    $("idle").hidden = true; $("guide").hidden = false; $("camtools").hidden = false; $("startBtn").disabled = false;
+    try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
+    tick();
+  }
+  function stop() {
+    clearTimeout(loopT); if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null; track = null; torchOn = false; video.hidden = true; video.srcObject = null;
+    $("idle").hidden = false; $("guide").hidden = true; $("camtools").hidden = true; $("startBtn").disabled = false;
+    $("camMsg").textContent = "Camera stopped. Tap Start to keep scanning.";
+    try { wakeLock && wakeLock.release(); } catch {} wakeLock = null;
+  }
+  document.addEventListener("visibilitychange", () => { if (document.hidden && stream) stop(); });
+  $("startBtn").onclick = start; $("stopBtn").onclick = stop;
+  $("torchBtn").onclick = async () => { if (!track) return; torchOn = !torchOn;
+    try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); $("torchBtn").textContent = torchOn ? "Light off" : "Light"; } catch { torchOn = false; } };
+
+  renderLog(); ping(); flush();
+})();
+</script>
+</body>
+</html>

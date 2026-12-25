@@ -1,0 +1,12 @@
+{
+  "name": "Stock Scanner",
+  "short_name": "Stock Scan",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#17202c",
+  "theme_color": "#17202c",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
