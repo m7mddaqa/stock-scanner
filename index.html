@@ -132,8 +132,7 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
       <div><div class="label">This phone's next row</div><div class="code" id="nextRow">—</div>
         <div class="hint">Sheet: <b id="fileName">—</b></div></div>
     </div>
-    <button id="jumpBtn">Jump to selected cell</button>
-    <p class="hint">Click a cell in the sheet on your laptop, then tap Jump. Other phones keep their own rows.</p>
+    <p class="hint" id="linkHint"></p>
   </section>
 
   <section class="card" id="entry">
@@ -184,31 +183,31 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
       const b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
       const json = decodeURIComponent(escape(atob(b64)));
       const c = JSON.parse(json);
-      return c && /^https:\/\/script\.google\.com\//.test(c.u) && c.t ? c : null;
+      return c && /^https:\/\/script\.google\.com\//.test(c.u) && c.t && c.p ? c : null;
     } catch { return null; }
   }
   const fromHash = parseLink(location.hash);
   if (fromHash) { conn = fromHash; ls.set("conn", conn); history.replaceState(null, "", location.pathname); }
+  if (conn && !conn.p) { conn = null; ls.set("conn", null); }   // link from an older version: scan the new QR
 
   async function call(body) {
     const res = await fetch(conn.u, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ ...body, token: conn.t, device }), redirect: "follow" });
+      body: JSON.stringify({ ...body, token: conn.t, pair: conn.p, device }), redirect: "follow" });
     const data = await res.json();
     if (!data.ok) { const e = new Error(data.error || "failed"); e.code = data.error; throw e; }
     return data;
   }
   function setConn(kind, text) { $("dot").className = "dot " + kind; $("connText").textContent = text; }
   function showStatus(r) {
-    if (!r.v || r.v < 3) setConn("err", `${r.file || "Sheet"}: old script, update it`);
-    else setConn("ok", `${r.file || conn.n || "Sheet"} · ${r.sheet}`);
+    if (!r.v || r.v < 4) setConn("err", `${r.file || "Sheet"}: old script, update it`);
+    else if (!r.linked) setConn("err", "Open the Scanner panel on your laptop");
+    else setConn("ok", `${r.file || conn.n || "Sheet"} · linked to laptop`);
     $("pos").hidden = false;
     $("fileName").textContent = r.file || conn.n || "—";
     $("nextRow").textContent = `Row ${r.nextRow}` + (r.sheet ? ` · ${r.sheet}` : "");
-    if (r.selRow) {
-      const same = r.selRow === r.nextRow && r.selSheet === r.sheet;
-      $("jumpBtn").textContent = `Jump to selected cell (row ${r.selRow}${r.selSheet && r.selSheet !== r.sheet ? " · " + r.selSheet : ""})`;
-      $("jumpBtn").disabled = same;
-    }
+    $("linkHint").textContent = r.linked
+      ? "Follows the cell you select on your laptop."
+      : "Your laptop's Scanner panel is closed. Scans still go to this row and move down, but clicking cells won't change it until you reopen the panel.";
   }
   let quiet = true;
   async function ping() {
@@ -400,13 +399,8 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
   $("torchBtn").onclick = async () => { if (!track) return; torchOn = !torchOn;
     try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); $("torchBtn").textContent = torchOn ? "Light off" : "Light"; } catch { torchOn = false; } };
 
-  $("jumpBtn").onclick = async () => {
-    $("jumpBtn").disabled = true;
-    try { const r = await call({ action: "jump" }); showStatus(r); toast(`Next scan goes to row ${r.nextRow}`); }
-    catch (e) { $("jumpBtn").disabled = false; toast("Couldn't reach the sheet"); }
-  };
-  // keep "selected cell" fresh while the page is open
-  setInterval(() => { if (conn && !document.hidden && !sending) ping(); }, 8000);
+  // keep "next row" in step with the laptop's selection while the page is open
+  setInterval(() => { if (conn && !document.hidden && !sending) ping(); }, 3000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && conn) ping(); });
 
   quiet = false; renderLog(); ping(); quiet = true; flush();
