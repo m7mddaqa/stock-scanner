@@ -358,10 +358,16 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
   }
   async function tick() {
     if (!stream) return;
-    if (!paused) { try { const t = await detectOnce(); if (t) onDetect(t.trim()); } catch {} }
+    if (!paused) { try { const t = await detectOnce(); if (t) onDetect(cleanScan(t)); } catch {} }
     loopT = setTimeout(tick, detector ? 90 : 140);
   }
+  // Drop the scanner "symbology identifier" some readers put in front (]C1 = GS1-128, ]E0 = EAN, ...)
+  // and the invisible group-separator characters inside GS1 barcodes.
+  function cleanScan(t) {
+    return String(t).replace(/^\][A-Za-z][0-9A-Za-z]/, "").replace(/[\x00-\x1f]/g, "").trim();
+  }
   function onDetect(code) {
+    if (!code) return;
     const now = Date.now();
     if (code === lastCode && now - lastAt < 1500) { lastAt = now; return; }
     lastCode = code; lastAt = now; beep();
