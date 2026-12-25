@@ -80,6 +80,9 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
 .log .q { font-family: var(--font-mono); font-weight: 600; font-variant-numeric: tabular-nums; }
 .log .state { font-size: 12px; grid-column: 2 / span 2; color: var(--muted); }
 .log .state.err { color: var(--bad); }
+.extras { display: grid; grid-template-columns: 1fr 7.5rem; gap: 8px; }
+.extras input { width: 100%; }
+.extras .grow { min-width: 0; }
 .posres { margin-top: 8px; padding: 10px 12px; border-radius: 10px; font-weight: 600; font-size: 15px; word-break: break-word; }
 .posres small { display: block; font-weight: 400; font-size: 13px; margin-top: 2px; opacity: .85; }
 .posres.yes { background: color-mix(in srgb, var(--good) 16%, var(--surface)); color: var(--good); border: 1px solid var(--good); }
@@ -156,6 +159,10 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
       </div>
     </div>
     <div class="chips" id="chips"></div>
+    <div class="extras">
+      <div class="grow"><div class="label">Note (optional)</div><input id="note" autocomplete="off" placeholder="e.g. new item, damaged box"></div>
+      <div><div class="label">Price (optional)</div><input id="price" type="number" inputmode="decimal" step="0.01" placeholder="₪"></div>
+    </div>
     <button class="primary send" id="sendBtn">Send to sheet</button>
     <label class="toggle"><input type="checkbox" id="quick"> Quick mode: send quantity 1 as soon as it scans</label>
   </section>
@@ -233,12 +240,12 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
   // ---------- sending ----------
   let sending = false;
   function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
-  function queue(code, qty) {
+  function queue(code, qty, note = "", price = "") {
     code = String(code || "").trim().replace(/\s+/g, "").slice(0, 64);
     if (!code) { toast("Scan or type a barcode first"); return false; }
     if (!isFinite(qty)) { toast("Enter a quantity"); return false; }
     if (!conn) { toast("Connect to a sheet first"); $("setup").hidden = false; return false; }
-    log.unshift({ id: newId(), code, qty, state: "pending" });
+    log.unshift({ id: newId(), code, qty, note: String(note).trim(), price: String(price).trim(), state: "pending" });
     log = log.slice(0, 200);
     saveLog(); renderLog(); flush();
     return true;
@@ -252,7 +259,7 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
         const it = log[i];
         if (it.state !== "pending" && it.state !== "retry") continue;
         try {
-          const r = await call({ action: "add", id: it.id, code: it.code, qty: it.qty });
+          const r = await call({ action: "add", id: it.id, code: it.code, qty: it.qty, note: it.note || "", price: it.price || "" });
           it.state = "sent"; it.row = r.row; it.sheet = r.sheet;
           if (r.pos && r.pos.checked) {
             it.inPos = !!r.pos.found;
@@ -300,7 +307,8 @@ input { font: inherit; color: var(--ink); background: var(--surface); border: 1p
   $("minus").onclick = () => { qtyEl.value = Math.max(0, (getQty() || 0) - 1); };
   $("plus").onclick = () => { qtyEl.value = (getQty() || 0) + 1; };
   function sendCurrent() {
-    if (queue(codeEl.value, getQty())) {
+    if (queue(codeEl.value, getQty(), $("note").value, $("price").value)) {
+      $("note").value = ""; $("price").value = "";
       toast(`Sent ${codeEl.value.trim()} × ${getQty()}`);
       codeEl.value = ""; qtyEl.value = 1; $("codeLabel").textContent = "Barcode"; paused = false; lastAt = Date.now();
       $("posRes").hidden = true;
